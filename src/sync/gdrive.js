@@ -30,6 +30,7 @@ export class GDriveCLI {
   constructor({ account } = {}) {
     this.account = account || process.env.AGY_ACCOUNT || "";
     this.folderCache = new Map(); // `${parentId || 'root'}::${name}` -> id
+    this.folderInflight = new Map(); // dedupe parallel ensureFolder calls
   }
 
   async execRaw(args) {
@@ -60,26 +61,36 @@ export class GDriveCLI {
   async ensureFolder(name, parentId = null) {
     const key = `${parentId || "root"}::${name}`;
     if (this.folderCache.has(key)) return this.folderCache.get(key);
+    if (this.folderInflight.has(key)) return this.folderInflight.get(key);
 
-    const existing = await this.findChild(name, parentId, { folderOnly: true });
-    if (existing?.id) {
-      this.folderCache.set(key, existing.id);
-      return existing.id;
-    }
+    const task = (async () => {
+      const existing = await this.findChild(name, parentId, { folderOnly: true });
+      if (existing?.id) {
+        this.folderCache.set(key, existing.id);
+        return existing.id;
+      }
 
-    const args = ["mutate", "mkdir", name];
-    if (parentId) args.push("--parent", parentId);
-    const out = await this.execRaw(args);
-    let id = extractDriveIdFromText(out);
-    if (!id) {
-      const found = await this.findChild(name, parentId, { folderOnly: true });
-      id = found?.id || null;
+      const args = ["mutate", "mkdir", name];
+      if (parentId) args.push("--parent", parentId);
+      const out = await this.execRaw(args);
+      let id = extractDriveIdFromText(out);
+      if (!id) {
+        const found = await this.findChild(name, parentId, { folderOnly: true });
+        id = found?.id || null;
+      }
+      if (!id) {
+        throw new Error(`Failed to resolve created Google Drive folder "${name}". Output: ${out}`);
+      }
+      this.folderCache.set(key, id);
+      return id;
+    })();
+
+    this.folderInflight.set(key, task);
+    try {
+      return await task;
+    } finally {
+      this.folderInflight.delete(key);
     }
-    if (!id) {
-      throw new Error(`Failed to resolve created Google Drive folder "${name}". Output: ${out}`);
-    }
-    this.folderCache.set(key, id);
-    return id;
   }
 
   async uploadFile(localPath, parentId) {

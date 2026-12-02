@@ -28,6 +28,7 @@ function parseArgs(argv) {
     since: null, // unix seconds
     addNote: true,
     maxPages: 20,
+    concurrency: 4,
   };
   for (const arg of argv) {
     if (arg === "--apply") opts.apply = true;
@@ -37,7 +38,9 @@ function parseArgs(argv) {
     else if (arg.startsWith("--limit=")) opts.limitLeads = Number(arg.slice(8)) || 0;
     else if (arg.startsWith("--pipeline=")) opts.pipelineId = Number(arg.slice(11)) || null;
     else if (arg.startsWith("--max-pages=")) opts.maxPages = Number(arg.slice(12)) || 20;
-    else if (arg.startsWith("--since=")) {
+    else if (arg.startsWith("--concurrency=")) {
+      opts.concurrency = Math.max(1, Math.min(8, Number(arg.slice(14)) || 4));
+    } else if (arg.startsWith("--since=")) {
       const ts = Date.parse(arg.slice(8));
       if (!Number.isNaN(ts)) opts.since = Math.floor(ts / 1000);
     }
@@ -57,11 +60,33 @@ function loadState() {
 }
 
 function saveState(state) {
-  fs.writeFileSync(STATE_PATH, JSON.stringify(state, null, 2), { mode: 0o600 });
+  const tmp = `${STATE_PATH}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, STATE_PATH);
 }
 
 function formatMB(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+async function withRetry(fn, retries = 2, delayMs = 2000) {
+  let lastErr;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      const msg = String(err?.message || "");
+      // Don't retry permanent 404 DiskNotFoundError
+      if (msg.includes(" 404:") || msg.includes("DiskNotFoundError")) {
+        throw err;
+      }
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, delayMs * (attempt + 1)));
+      }
+    }
+  }
+  throw lastErr;
 }
 
 async function fetchAllLeads(amo, opts) {
@@ -90,23 +115,39 @@ async function fetchAllLeads(amo, opts) {
 function extractLeadLinks(lead, { docsOnly }) {
   const fieldMap = new Map(YANDEX_LINK_FIELDS.map((f) => [f.id, f]));
   const items = [];
+  const seenUrls = new Set();
   for (const cf of lead.custom_fields_values || []) {
     const def = fieldMap.get(cf.field_id);
     if (!def) continue;
     if (docsOnly && def.category === "video") continue;
     for (const v of cf.values || []) {
       if (isValidYandexPublicUrl(v.value)) {
+        const url = v.value.trim();
+        if (seenUrls.has(url)) continue;
+        seenUrls.add(url);
         items.push({
           fieldId: def.id,
           fieldName: def.name,
           prefix: def.prefix,
           category: def.category,
-          url: v.value.trim(),
+          url,
         });
       }
     }
   }
   return items;
+}
+
+async function runPool(items, concurrency, worker) {
+  let index = 0;
+  const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (true) {
+      const current = index++;
+      if (current >= items.length) break;
+      await worker(items[current], current);
+    }
+  });
+  await Promise.all(runners);
 }
 
 async function main() {
@@ -117,8 +158,8 @@ async function main() {
 
   console.log(
     opts.apply
-      ? "🚀 РЕЖИМ: --apply (реальное копирование в Google Drive + безопасная заметка в amoCRM)"
-      : "🔎 РЕЖИМ: --dry-run (только анализ, ничего не меняем)"
+      ? `🚀 РЕЖИМ: --apply (concurrency=${opts.concurrency}, Google Drive + безопасная заметка в amoCRM)`
+      : `🔎 РЕЖИМ: --dry-run (concurrency=${opts.concurrency}, только анализ)`
   );
 
   const allLeads = await fetchAllLeads(amo, opts);
@@ -142,6 +183,7 @@ async function main() {
   let totalBytes = 0;
   let copiedFiles = 0;
   let notesAdded = 0;
+  let leadsDone = 0;
 
   let rootFolderId = state.rootFolderId;
   if (opts.apply && !rootFolderId) {
@@ -152,137 +194,145 @@ async function main() {
 
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "udirect-sync-"));
 
-  try {
-    for (const { lead, links } of candidateLeads) {
-      const pipelineName = sanitizeFileName(
-        PIPELINES[lead.pipeline_id] || `Pipeline_${lead.pipeline_id}`
-      );
-      const leadFolderName = sanitizeFileName(`${lead.name} (${lead.id})`);
-      const leadState = (state.leads[lead.id] ||= {
-        name: lead.name,
-        pipeline_id: lead.pipeline_id,
-        gdriveFolderId: null,
-        gdriveFolderUrl: null,
-        amocrmNoteAdded: false,
-        files: {},
-      });
+  async function processLead({ lead, links }) {
+    const pipelineName = sanitizeFileName(
+      PIPELINES[lead.pipeline_id] || `Pipeline_${lead.pipeline_id}`
+    );
+    const leadFolderName = sanitizeFileName(`${lead.name} (${lead.id})`);
+    const leadState = (state.leads[lead.id] ||= {
+      name: lead.name,
+      pipeline_id: lead.pipeline_id,
+      gdriveFolderId: null,
+      gdriveFolderUrl: null,
+      amocrmNoteAdded: false,
+      files: {},
+    });
 
-      let leadFolderId = leadState.gdriveFolderId;
+    let leadFolderId = leadState.gdriveFolderId;
 
-      for (const link of links) {
-        totalFiles++;
-        if (leadState.files[link.url]?.gdriveFileId) {
-          totalSkipped++;
-          continue;
+    for (const link of links) {
+      totalFiles++;
+      if (leadState.files[link.url]?.gdriveFileId) {
+        totalSkipped++;
+        continue;
+      }
+
+      let meta;
+      try {
+        meta = await withRetry(() => getYandexPublicMeta(link.url));
+      } catch (err) {
+        totalErrors++;
+        console.warn(
+          `  ⚠️  [${lead.name} #${lead.id}] ${link.fieldName}: ${err.message}`
+        );
+        continue;
+      }
+
+      if (meta.type !== "file") {
+        console.log(
+          `  ℹ️  [${lead.name} #${lead.id}] ${link.fieldName}: папка (${meta.name}) — для полных папок используйте rclone`
+        );
+        continue;
+      }
+
+      totalBytes += meta.size;
+      const targetName = sanitizeFileName(`${link.prefix}__${meta.name}`);
+
+      if (!opts.apply) {
+        console.log(
+          `  [DRY] ${pipelineName} / ${leadFolderName} / ${targetName} (${formatMB(meta.size)})`
+        );
+        continue;
+      }
+
+      try {
+        if (!leadFolderId) {
+          const pipeFolderId = await gdrive.ensureFolder(pipelineName, rootFolderId);
+          leadFolderId = await gdrive.ensureFolder(leadFolderName, pipeFolderId);
+          leadState.gdriveFolderId = leadFolderId;
+          leadState.gdriveFolderUrl = gdrive.getFolderUrl(leadFolderId);
+          saveState(state);
         }
 
-        let meta;
-        try {
-          meta = await getYandexPublicMeta(link.url);
-        } catch (err) {
-          totalErrors++;
-          console.warn(
-            `  ⚠️  [${lead.name} #${lead.id}] ${link.fieldName}: ошибка метаданных — ${err.message}`
-          );
-          continue;
-        }
-
-        if (meta.type !== "file") {
-          console.log(
-            `  ℹ️  [${lead.name} #${lead.id}] ${link.fieldName}: папка (${meta.name}) — для полных папок используйте rclone`
-          );
-          continue;
-        }
-
-        totalBytes += meta.size;
-        const targetName = sanitizeFileName(`${link.prefix}__${meta.name}`);
-
-        if (!opts.apply) {
-          console.log(
-            `  [DRY] ${pipelineName} / ${leadFolderName} / ${targetName} (${formatMB(meta.size)})`
-          );
-          continue;
-        }
-
-        try {
-          if (!leadFolderId) {
-            const pipeFolderId = await gdrive.ensureFolder(pipelineName, rootFolderId);
-            leadFolderId = await gdrive.ensureFolder(leadFolderName, pipeFolderId);
-            leadState.gdriveFolderId = leadFolderId;
-            leadState.gdriveFolderUrl = gdrive.getFolderUrl(leadFolderId);
-            saveState(state);
-          }
-
-          // Check if file already exists in Drive folder (idempotency)
-          const existing = await gdrive.findChild(targetName, leadFolderId);
-          if (existing?.id) {
-            leadState.files[link.url] = {
-              fieldName: link.fieldName,
-              fileName: targetName,
-              size: meta.size,
-              md5: meta.md5,
-              gdriveFileId: existing.id,
-              gdriveUrl: `https://drive.google.com/file/d/${existing.id}/view`,
-              syncedAt: new Date().toISOString(),
-            };
-            totalSkipped++;
-            saveState(state);
-            continue;
-          }
-
-          const downloadUrl =
-            meta.downloadUrl || (await getYandexPublicDownloadUrl(link.url));
-          const localPath = path.join(tmpRoot, String(lead.id), targetName);
-          await downloadFileToPath(downloadUrl, localPath);
-
-          const uploaded = await gdrive.uploadFile(localPath, leadFolderId);
-          fs.rmSync(localPath, { force: true });
-
+        const existing = await gdrive.findChild(targetName, leadFolderId);
+        if (existing?.id) {
           leadState.files[link.url] = {
             fieldName: link.fieldName,
             fileName: targetName,
             size: meta.size,
             md5: meta.md5,
-            gdriveFileId: uploaded.id,
-            gdriveUrl: uploaded.url,
+            gdriveFileId: existing.id,
+            gdriveUrl: `https://drive.google.com/file/d/${existing.id}/view`,
             syncedAt: new Date().toISOString(),
           };
-          copiedFiles++;
+          totalSkipped++;
           saveState(state);
-          console.log(
-            `  ✅ [${lead.name} #${lead.id}] ${targetName} (${formatMB(meta.size)}) -> Google Drive`
-          );
-        } catch (err) {
-          totalErrors++;
-          console.error(
-            `  ❌ [${lead.name} #${lead.id}] ${targetName}: ${err.message}`
-          );
+          continue;
         }
-      }
 
-      // Safely add one amoCRM note with the Google Drive folder URL (never overwrites Yandex fields)
-      if (
-        opts.apply &&
-        opts.addNote &&
-        leadState.gdriveFolderUrl &&
-        !leadState.amocrmNoteAdded
-      ) {
-        try {
-          const syncedCount = Object.keys(leadState.files).length;
-          const noteText =
-            `📁 Документы перенесены в Google Drive (${syncedCount} файл.):\n` +
-            `${leadState.gdriveFolderUrl}\n` +
-            `(Синхронизация udirect — старые ссылки Яндекс Диска сохранены)`;
-          await amo.addNote("leads", lead.id, noteText);
-          leadState.amocrmNoteAdded = true;
-          notesAdded++;
-          saveState(state);
-          console.log(`  📝 [${lead.name} #${lead.id}] Добавлена заметка со ссылкой Google Drive`);
-        } catch (err) {
-          console.error(`  ⚠️  [${lead.name} #${lead.id}] Не удалось добавить заметку: ${err.message}`);
-        }
+        const localPath = path.join(tmpRoot, String(lead.id), targetName);
+        await withRetry(async () => {
+          const downloadUrl =
+            meta.downloadUrl || (await getYandexPublicDownloadUrl(link.url));
+          await downloadFileToPath(downloadUrl, localPath);
+        });
+
+        const uploaded = await withRetry(() => gdrive.uploadFile(localPath, leadFolderId));
+        fs.rmSync(localPath, { force: true });
+
+        leadState.files[link.url] = {
+          fieldName: link.fieldName,
+          fileName: targetName,
+          size: meta.size,
+          md5: meta.md5,
+          gdriveFileId: uploaded.id,
+          gdriveUrl: uploaded.url,
+          syncedAt: new Date().toISOString(),
+        };
+        copiedFiles++;
+        saveState(state);
+        console.log(
+          `  ✅ [${lead.name} #${lead.id}] ${targetName} (${formatMB(meta.size)})`
+        );
+      } catch (err) {
+        totalErrors++;
+        console.error(`  ❌ [${lead.name} #${lead.id}] ${targetName}: ${err.message}`);
       }
     }
+
+    if (
+      opts.apply &&
+      opts.addNote &&
+      leadState.gdriveFolderUrl &&
+      !leadState.amocrmNoteAdded
+    ) {
+      try {
+        const syncedCount = Object.keys(leadState.files).length;
+        const noteText =
+          `📁 Документы перенесены в Google Drive (${syncedCount} файл.):\n` +
+          `${leadState.gdriveFolderUrl}\n` +
+          `(Синхронизация udirect — старые ссылки Яндекс Диска сохранены)`;
+        await withRetry(() => amo.addNote("leads", lead.id, noteText));
+        leadState.amocrmNoteAdded = true;
+        notesAdded++;
+        saveState(state);
+      } catch (err) {
+        console.error(
+          `  ⚠️  [${lead.name} #${lead.id}] Не удалось добавить заметку: ${err.message}`
+        );
+      }
+    }
+
+    leadsDone++;
+    if (leadsDone % 10 === 0 || leadsDone === candidateLeads.length) {
+      console.log(
+        `📊 Прогресс: ${leadsDone}/${candidateLeads.length} сделок | загружено: ${copiedFiles} | пропущено: ${totalSkipped} | заметок: ${notesAdded} | ошибок: ${totalErrors} | объём: ${formatMB(totalBytes)}`
+      );
+    }
+  }
+
+  try {
+    await runPool(candidateLeads, opts.concurrency, processLead);
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
@@ -291,17 +341,12 @@ async function main() {
   console.log(`Сделок со ссылками:   ${candidateLeads.length}`);
   console.log(`Найдено ссылок:       ${totalFiles}`);
   console.log(`Уже синхронизировано: ${totalSkipped}`);
-  console.log(`Объём к переносу:     ${formatMB(totalBytes)}`);
+  console.log(`Объём обработано:     ${formatMB(totalBytes)}`);
   if (opts.apply) {
     console.log(`Загружено в GDrive:   ${copiedFiles}`);
     console.log(`Заметок в amoCRM:     ${notesAdded}`);
   }
   console.log(`Ошибок:               ${totalErrors}`);
-  if (!opts.apply) {
-    console.log(
-      "\nДля реального переноса запустите:\n  npm run sync:apply -- --limit=5   (пилот на 5 сделках)\n  npm run sync:apply                (все сделки)"
-    );
-  }
 }
 
 main().catch((err) => {
