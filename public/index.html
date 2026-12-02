@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UDirect — AI Logistician</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Frosted Glass Navigation Bar -->
+  <header class="nav">
+    <div class="nav-inner">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span class="brand-name">UDirect</span>
+        <span class="brand-tag">AI Logistician</span>
+      </div>
+
+      <nav class="tabs" role="tablist" aria-label="Main navigation">
+        <button class="tab is-active" data-view="approvals">
+          Approvals <span id="badge-pending" class="pill-count">0</span>
+        </button>
+        <button class="tab" data-view="orders">Shipments</button>
+        <button class="tab" data-view="simulate">Test Inbox</button>
+      </nav>
+
+      <div class="nav-actions">
+        <span id="runtime-pill" class="status-pill">Connecting…</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Minimal Hero Summary -->
+    <section class="hero">
+      <div>
+        <h1>Freight operations, simplified.</h1>
+        <p class="subtitle">
+          WeChat, Telegram, and WhatsApp — parsed by AI, organized in Google Drive, waiting for your approval before touching amoCRM.
+        </p>
+      </div>
+      <div class="hero-actions">
+        <button id="btn-seed" class="btn btn-secondary">Load Sample Orders</button>
+        <button id="btn-watchdog" class="btn btn-secondary">Check Alerts</button>
+      </div>
+    </section>
+
+    <!-- Quiet Metric Strip -->
+    <section class="metrics" aria-label="Key metrics">
+      <div class="metric-card">
+        <div class="metric-label">Pending Approval</div>
+        <div id="stat-pending" class="metric-value">0</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Active Shipments</div>
+        <div id="stat-orders" class="metric-value">0</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Verified Docs</div>
+        <div id="stat-docs" class="metric-value">0 / 0</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Executed Today</div>
+        <div id="stat-executed" class="metric-value">0</div>
+      </div>
+    </section>
+
+    <!-- View 1: Human-in-the-Loop Approvals -->
+    <section id="view-approvals" class="view is-visible">
+      <div class="section-head">
+        <h2>Approval Queue</h2>
+        <div class="segmented" role="group" aria-label="Filter approvals">
+          <button class="seg-btn is-active" data-filter="pending">Pending</button>
+          <button class="seg-btn" data-filter="executed">Executed</button>
+          <button class="seg-btn" data-filter="rejected">Rejected</button>
+          <button class="seg-btn" data-filter="">All</button>
+        </div>
+      </div>
+      <div id="approvals-list" class="stack"></div>
+    </section>
+
+    <!-- View 2: Shipments & 5-Document Checklist -->
+    <section id="view-orders" class="view">
+      <div class="section-head">
+        <h2>Active Shipments</h2>
+        <span class="caption">China → Kyrgyzstan → Uzbekistan · 5 Core Documents</span>
+      </div>
+      <div id="orders-list" class="orders-grid"></div>
+    </section>
+
+    <!-- View 3: Test AI Inbox / Simulator -->
+    <section id="view-simulate" class="view">
+      <div class="section-head">
+        <h2>Test AI Inbox</h2>
+        <span class="caption">Simulate incoming WeChat, Telegram, or WhatsApp messages and documents</span>
+      </div>
+
+      <div class="sim-presets">
+        <button class="preset-card" data-preset="wechat">
+          <span class="preset-channel">WeChat · AZAMAT</span>
+          <strong>Export Decl + Stamped Contract</strong>
+          <span class="preset-desc">Chinese border broker sends ZUBAYR33 docs & truck B0P159</span>
+        </button>
+        <button class="preset-card" data-preset="telegram">
+          <span class="preset-channel">Telegram · Client</span>
+          <strong>Disambiguate Payment (#32 vs #33)</strong>
+          <span class="preset-desc">Uzbek Latin: "32 chi moshinadan 4 000 $ berildi"</span>
+        </button>
+        <button class="preset-card" data-preset="whatsapp">
+          <span class="preset-channel">WhatsApp · KG Warehouse</span>
+          <strong>KG Truck + Weight Discrepancy</strong>
+          <span class="preset-desc">Osh crossing, truck KG711APM, fee $7,800, -520 kg delta</span>
+        </button>
+      </div>
+
+      <form id="sim-form" class="card form-card">
+        <div class="form-grid">
+          <label class="field">
+            <span>Channel</span>
+            <select id="sim-channel">
+              <option value="wechat_azamat">WeChat · AZAMAT (China Border)</option>
+              <option value="wechat_logistic">WeChat · Logistic (China)</option>
+              <option value="telegram">Telegram (Client)</option>
+              <option value="whatsapp">WhatsApp (KG Warehouse / Driver)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Sender</span>
+            <input id="sim-sender" type="text" placeholder="e.g. ISLAM (@islam97m)" value="Border Broker (CN)" />
+          </label>
+          <label class="field">
+            <span>Chat ID (for client thread matching)</span>
+            <input id="sim-chat-id" type="text" placeholder="e.g. tg_439790894" value="AZAMAT" />
+          </label>
+          <label class="field">
+            <span>Attach Document (optional: PDF, DOCX, XLSX, JPG)</span>
+            <input id="sim-file" type="file" accept=".pdf,.docx,.xlsx,.csv,.txt,.jpg,.jpeg,.png" />
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Message Text (Uzbek, Russian, Chinese, or Uyghur)</span>
+          <textarea id="sim-text" rows="3" placeholder="Paste any message from WeChat, Telegram, or WhatsApp…"></textarea>
+        </label>
+
+        <div class="form-footer">
+          <span id="sim-feedback" class="caption">Runs through the real AI Brain orchestrator and creates a Pending Approval Card.</span>
+          <button type="submit" class="btn btn-primary">Send to AI Brain</button>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

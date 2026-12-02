@@ -27,12 +27,48 @@ export function loadDotEnv(envPath = path.join(PROJECT_ROOT, ".env")) {
   }
 }
 
+export class RateLimiter {
+  constructor({ maxPerSecond = 6 } = {}) {
+    this.minIntervalMs = Math.ceil(1000 / Math.max(1, maxPerSecond));
+    this.nextAvailableAt = 0;
+    this.queue = Promise.resolve();
+  }
+
+  schedule(fn) {
+    const run = async () => {
+      const now = Date.now();
+      const waitMs = Math.max(0, this.nextAvailableAt - now);
+      if (waitMs > 0) {
+        await new Promise((r) => setTimeout(r, waitMs));
+      }
+      this.nextAvailableAt = Date.now() + this.minIntervalMs;
+      return fn();
+    };
+    const result = this.queue.then(run, run);
+    this.queue = result.then(
+      () => {},
+      () => {}
+    );
+    return result;
+  }
+}
+
 export class AmoCRMClient {
-  constructor({ subdomain, accessToken, domain = "amocrm.ru" } = {}) {
+  constructor({
+    subdomain,
+    accessToken,
+    domain = "amocrm.ru",
+    maxRequestsPerSecond = 6,
+    maxRetries = 3,
+    fetchImpl = fetch,
+  } = {}) {
     loadDotEnv();
     this.subdomain = (subdomain ?? process.env.AMO_SUBDOMAIN ?? "").trim();
     this.accessToken = (accessToken ?? process.env.AMO_ACCESS_TOKEN ?? "").trim();
     this.domain = (domain ?? process.env.AMO_DOMAIN ?? "amocrm.ru").trim();
+    this.maxRetries = maxRetries;
+    this.fetchImpl = fetchImpl;
+    this.limiter = new RateLimiter({ maxPerSecond: maxRequestsPerSecond });
   }
 
   assertConfigured() {
@@ -63,36 +99,63 @@ export class AmoCRMClient {
       }
     }
 
-    const res = await fetch(url, {
-      method,
-      headers: {
-        Authorization: `Bearer ${this.accessToken}`,
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
+    let lastErr;
+    for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+      try {
+        const res = await this.limiter.schedule(() =>
+          this.fetchImpl(url, {
+            method,
+            headers: {
+              Authorization: `Bearer ${this.accessToken}`,
+              "Content-Type": "application/json",
+              Accept: "application/json",
+            },
+            body: body !== undefined ? JSON.stringify(body) : undefined,
+          })
+        );
 
-    if (res.status === 204) {
-      return { ok: true, status: 204 };
+        if (res.status === 204) {
+          return { ok: true, status: 204 };
+        }
+
+        const text = await res.text();
+        let data;
+        try {
+          data = text ? JSON.parse(text) : {};
+        } catch {
+          data = { raw: text };
+        }
+
+        const retryable = res.status === 429 || (res.status >= 500 && res.status < 600);
+        if (!res.ok) {
+          const err = new Error(`amoCRM API ${res.status}: ${JSON.stringify(data)}`);
+          err.status = res.status;
+          err.details = data;
+          if (retryable && attempt < this.maxRetries) {
+            lastErr = err;
+            const retryAfterSec = Number(res.headers?.get?.("retry-after"));
+            const backoffMs =
+              Number.isFinite(retryAfterSec) && retryAfterSec > 0
+                ? retryAfterSec * 1000
+                : 400 * Math.pow(2, attempt);
+            await new Promise((r) => setTimeout(r, backoffMs));
+            continue;
+          }
+          throw err;
+        }
+
+        return data;
+      } catch (err) {
+        lastErr = err;
+        const isNetworkErr = err?.status === undefined;
+        if (isNetworkErr && attempt < this.maxRetries) {
+          await new Promise((r) => setTimeout(r, 400 * Math.pow(2, attempt)));
+          continue;
+        }
+        throw err;
+      }
     }
-
-    const text = await res.text();
-    let data;
-    try {
-      data = text ? JSON.parse(text) : {};
-    } catch {
-      data = { raw: text };
-    }
-
-    if (!res.ok) {
-      const err = new Error(`amoCRM API ${res.status}: ${JSON.stringify(data)}`);
-      err.status = res.status;
-      err.details = data;
-      throw err;
-    }
-
-    return data;
+    throw lastErr;
   }
 
   // --- Account & Metadata ---
@@ -101,6 +164,10 @@ export class AmoCRMClient {
     return this.request("GET", "/account", {
       query: { with: "amojo_id,version,drive_url" },
     });
+  }
+
+  listUsers({ limit = 250, page = 1 } = {}) {
+    return this.request("GET", "/users", { query: { limit, page } });
   }
 
   listPipelines() {
@@ -114,6 +181,24 @@ export class AmoCRMClient {
   }
 
   // --- Leads ---
+
+  listLeadsByPipeline(pipelineId, { limit = 250, page = 1, withFields = "contacts" } = {}) {
+    return this.request("GET", "/leads", {
+      query: {
+        "filter[pipeline_id]": pipelineId,
+        limit,
+        page,
+        with: withFields,
+        "order[updated_at]": "desc",
+      },
+    });
+  }
+
+  runSalesbot(botId, entityId, entityType = 2) {
+    return this.request("POST", "/bots/run", {
+      body: [{ bot_id: Number(botId), entity_id: Number(entityId), entity_type: Number(entityType) }],
+    });
+  }
 
   searchLeads({ query, limit = 25, page = 1, withFields = "contacts" } = {}) {
     return this.request("GET", "/leads", {

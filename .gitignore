@@ -20,6 +20,14 @@ dist/
 build/
 *.log
 
+# Local AI Brain database & runtime snapshots
+data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+.amocrm-schema.json
+bridges/wechat-windows/.wechat_seen.json
+
 # Local sync state & reports
 .sync-state.json
 sync-report*.json
