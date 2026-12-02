@@ -33,7 +33,7 @@ export class GDriveCLI {
     this.folderInflight = new Map(); // dedupe parallel ensureFolder calls
   }
 
-  async execRaw(args, { retries = 3, delayMs = 1500 } = {}) {
+  async execRaw(args, { retries = 5, delayMs = 2000 } = {}) {
     const env = { ...process.env };
     if (this.account) env.AGY_ACCOUNT = this.account;
     let lastErr;
@@ -47,8 +47,13 @@ export class GDriveCLI {
       } catch (err) {
         lastErr = err;
         if (attempt < retries) {
-          const jitter = Math.floor(Math.random() * 500);
-          await new Promise((r) => setTimeout(r, delayMs * (attempt + 1) + jitter));
+          const msg = `${err?.stderr || ""}\n${err?.message || ""}`;
+          const isRateLimit = /rateLimitExceeded|RATE_LIMIT_EXCEEDED|429|Queries.*per.*minute/i.test(
+            msg
+          );
+          const baseDelay = isRateLimit ? 15000 * (attempt + 1) : delayMs * (attempt + 1);
+          const jitter = Math.floor(Math.random() * 1000);
+          await new Promise((r) => setTimeout(r, baseDelay + jitter));
         }
       }
     }
