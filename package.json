@@ -1,0 +1,12 @@
+{
+  "name": "udirect",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "udirect — amoCRM API v4 integration, webhook receiver, and Antigravity MCP server",
+  "scripts": {
+    "start": "node src/server.js",
+    "mcp": "node mcp/amocrm-server.js",
+    "test:amocrm": "node scripts/check-connection.js"
+  }
+}
