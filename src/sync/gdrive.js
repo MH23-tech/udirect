@@ -1,7 +1,30 @@
+import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
+
+function extractDriveIdFromText(text) {
+  if (!text) return null;
+  // Try JSON first in case CLI version supports --json on mutate
+  try {
+    const parsed = JSON.parse(text);
+    const id = parsed?.id || parsed?.file?.id;
+    if (id) return id;
+  } catch {
+    // Plain text output
+  }
+  const patterns = [
+    /\bID:\s*([A-Za-z0-9_-]{10,})/i,
+    /\(ID:\s*([A-Za-z0-9_-]{10,})\)/i,
+    /\/(?:folders|d)\/([A-Za-z0-9_-]{10,})/,
+  ];
+  for (const re of patterns) {
+    const m = text.match(re);
+    if (m) return m[1];
+  }
+  return null;
+}
 
 export class GDriveCLI {
   constructor({ account } = {}) {
@@ -9,29 +32,28 @@ export class GDriveCLI {
     this.folderCache = new Map(); // `${parentId || 'root'}::${name}` -> id
   }
 
-  async run(args) {
+  async execRaw(args) {
     const env = { ...process.env };
     if (this.account) env.AGY_ACCOUNT = this.account;
-    const { stdout } = await execFileAsync("gdrive", [...args, "--json"], {
+    const { stdout } = await execFileAsync("gdrive", args, {
       env,
       maxBuffer: 20 * 1024 * 1024,
     });
-    const trimmed = stdout.trim();
-    if (!trimmed) return null;
-    return JSON.parse(trimmed);
+    return stdout.trim();
+  }
+
+  async runJson(args) {
+    const out = await this.execRaw([...args, "--json"]);
+    if (!out) return null;
+    return JSON.parse(out);
   }
 
   async findChild(name, parentId, { folderOnly = false } = {}) {
     const args = ["readonly", "search", "--name-exact", name];
     if (parentId) args.push("--parent-id", parentId);
     if (folderOnly) args.push("--type", "folder");
-    const res = await this.run(args);
+    const res = await this.runJson(args);
     const files = Array.isArray(res) ? res : res?.files || res?.items || [];
-    if (!parentId) {
-      // Match items directly in My Drive root when parentId is not specified
-      const match = files.find((f) => f.name === name);
-      return match || null;
-    }
     return files.find((f) => f.name === name) || null;
   }
 
@@ -47,22 +69,31 @@ export class GDriveCLI {
 
     const args = ["mutate", "mkdir", name];
     if (parentId) args.push("--parent", parentId);
-    const created = await this.run(args);
-    const id = created?.id || created?.file?.id;
+    const out = await this.execRaw(args);
+    let id = extractDriveIdFromText(out);
     if (!id) {
-      throw new Error(`Failed to create Google Drive folder "${name}": ${JSON.stringify(created)}`);
+      const found = await this.findChild(name, parentId, { folderOnly: true });
+      id = found?.id || null;
+    }
+    if (!id) {
+      throw new Error(`Failed to resolve created Google Drive folder "${name}". Output: ${out}`);
     }
     this.folderCache.set(key, id);
     return id;
   }
 
   async uploadFile(localPath, parentId) {
+    const fileName = path.basename(localPath);
     const args = ["mutate", "upload", localPath, "--parent", parentId];
-    const uploaded = await this.run(args);
-    const id = uploaded?.id || uploaded?.file?.id;
+    const out = await this.execRaw(args);
+    let id = extractDriveIdFromText(out);
+    if (!id) {
+      const found = await this.findChild(fileName, parentId);
+      id = found?.id || null;
+    }
     return {
       id,
-      name: uploaded?.name || uploaded?.file?.name,
+      name: fileName,
       url: id ? `https://drive.google.com/file/d/${id}/view` : null,
     };
   }
