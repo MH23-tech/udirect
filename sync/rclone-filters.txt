@@ -1,0 +1,18 @@
+# rclone filter rules for Yandex Disk -> Google Drive incremental sync
+# Exclude temporary/system junk
+- .DS_Store
+- Thumbs.db
+- desktop.ini
+- ~$*
+- *.tmp
+- *.part
+
+# Include amoCRM deals folder (Emfy YD structure)
++ /amoCRM/**
+
+# Add any extra Yandex Disk folders you want to migrate below, e.g.:
+# + /Документы_2026/**
+# + /Клиенты/**
+
+# Exclude everything else by default so only selected folders are copied
+- *

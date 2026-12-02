@@ -19,3 +19,7 @@ Thumbs.db
 dist/
 build/
 *.log
+
+# Local sync state & reports
+.sync-state.json
+sync-report*.json

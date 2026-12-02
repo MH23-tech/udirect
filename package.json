@@ -3,10 +3,14 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "udirect — amoCRM API v4 integration, webhook receiver, and Antigravity MCP server",
+  "description": "udirect — amoCRM API v4 integration, Yandex Disk -> Google Drive sync, webhook receiver, and Antigravity MCP server",
   "scripts": {
     "start": "node src/server.js",
     "mcp": "node mcp/amocrm-server.js",
-    "test:amocrm": "node scripts/check-connection.js"
+    "test:amocrm": "node scripts/check-connection.js",
+    "sync:dry": "node scripts/sync-amocrm-to-gdrive.js --dry-run",
+    "sync:apply": "node scripts/sync-amocrm-to-gdrive.js --apply",
+    "sync:rclone:dry": "bash scripts/rclone-sync.sh --dry-run",
+    "sync:rclone:apply": "bash scripts/rclone-sync.sh --apply"
   }
 }
