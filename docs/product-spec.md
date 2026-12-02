@@ -84,16 +84,23 @@ Additional operational artifacts tracked per shipment:
 
 ---
 
-## 6. Ban-Safe WeChat Strategy
+## 6. Ban-Safe WeChat Strategy (Text + Files)
 
-Chinese and Uyghur partners cannot move to WeCom, and unofficial personal WeChat bots (web/iPad protocol hooks, DLL injection) risk permanent Tencent account bans.
+Chinese and Uyghur partners stay on personal WeChat (UDirect is not eligible for a Mainland China WeCom entity). To automate **both text conversations and files** across the 2 groups (`Logistic` and `AZAMAT`) without risking Azamat's or the logistician's main accounts:
 
-**Phase 1 (Zero Ban Risk — Start Immediately):**
-1. **Local WeChat Desktop `FileStorage` Watcher (read-only):** Keep WeChat Desktop open on the logistician's machine with Auto-Download enabled. A lightweight local Node.js watcher monitors WeChat's local downloaded files folder (`FileStorage/File/` & `Image/`) without touching the WeChat process or network. Every incoming PDF/JPG/DOCX/XLSX is automatically classified by the AI Brain (Export Declaration vs Certificate of Origin vs Stamped Contract), matched to the right order, uploaded to Google Drive, and queued for approval.
-2. **Internal Telegram "AI Inbox" Bot (for text-only WeChat updates):** For text-only messages from WeChat (e.g., China truck plate, border status in Chinese/Uyghur), the logistician copies/forwards the raw text into UDirect's private Telegram AI Bot (2 seconds). The AI Brain translates, extracts structured fields, matches the order, and builds the amoCRM update card.
+**Chosen Architecture — Dedicated Spare Windows Laptop + Secondary WeChat Account:**
+1. **Dedicated Account & Warm-Up (Critical):**
+   - Never run automation on Azamat's or the logistician's primary WeChat accounts.
+   - Register a **new dedicated secondary WeChat account** (e.g., *"UDirect Assistant"*) on a real phone number, add Azamat & the logistician as friends, join the 2 private work groups manually, and warm it up with normal human usage for **7–14 days** before enabling automated sending.
+2. **Dedicated Older Windows Laptop (Always-On Bridge Host):**
+   - Install **WeChat Desktop 3.9.x** (disable WeChat auto-updates so it does not upgrade to 4.x, which changed the UI rendering engine).
+   - Enable **Auto-Download files** in WeChat settings and disable Windows sleep mode.
+3. **Lightweight Local Bridge (`ChannelAdapter` → `udirect` AI Brain):**
+   - **File capture (`FileStorage` watcher):** Read-only watcher on WeChat's local downloaded files folder (`FileStorage/File/` & `Image/`) picks up incoming PDFs, images, Word, and Excel docs with 0% intrusion.
+   - **Text capture & approved replies (`wxauto` / Windows UIA):** Polls **only** the 2 private groups at calm human-like intervals (every 15–30s, working hours only), forwards normalized text + file events to our Node.js **AI Brain** over HTTP.
+   - **Phased activation:** Run **Read-Only + Drafted Chinese Replies** first (logistician copies or approves in Telegram), then turn on **HITL-approved sending** with natural human typing delays once the account is warmed up.
 
-**Phase 2 (Optional Later):**
-- Strictly **read-only** OS Accessibility / UI reading on a **dedicated secondary observer WeChat account** (never Azamat's or the logistician's primary account) if fully hands-free text ingestion is needed later.
+All channels (Telegram, Wazzup WhatsApp, WeChat Bridge) emit into a single **`ChannelAdapter` Unified Message Event** interface so the AI Brain stays completely decoupled from channel transport details.
 
 ---
 
