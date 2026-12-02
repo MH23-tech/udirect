@@ -1,12 +1,14 @@
-# udirect — Интеграция amoCRM + Синхронизация Яндекс Диск → Google Drive + Antigravity MCP
+# udirect — Интеграция amoCRM + Синхронизация данных + Радар логиста
 
 Модуль автоматизации для **Udirect Logistics**:
 - `src/amocrm/client.js` — клиент amoCRM API v4 (аккаунт, воронки, этапы, кастомные поля, сделки, контакты, задачи, заметки, вебхуки);
 - `src/amocrm/webhook.js` — парсер входящих вебхуков amoCRM (`application/x-www-form-urlencoded`);
 - `src/server.js` — HTTP API и приёмник вебхуков (`POST /webhooks/amocrm`);
 - `mcp/amocrm-server.js` — MCP-сервер для Antigravity (18 инструментов);
-- `scripts/sync-amocrm-to-gdrive.js` — инкрементальный перенос файлов сделок из Яндекс Диска в Google Drive + безопасная заметка со ссылкой в amoCRM;
-- `scripts/rclone-sync.sh` + `sync/rclone-filters.txt` — полная синхронизация папок Яндекс Диска в Google Drive через `rclone copy`.
+- `scripts/sync-amocrm-to-gdrive.js` — инкрементальный перенос файлов сделок из Яндекс Диска в Google Drive (`Udirect_amoCRM`) + заметка со ссылкой в amoCRM;
+- `scripts/sync-sources-to-gdrive.js` — инкрементальная выгрузка локальных `.md` архивов (`amocrm`, `telegram-udirect`, `whatsapp-udirect`, `Reports`) в закрытую папку Google Drive (`Udirect_Data`) для совместной работы команды;
+- `scripts/audit-udirect.js` — радар логиста и бухгалтерии (сверка активных сделок с чатами, дебиторка без сумм, просроченные задачи, упоминания оплат, карта рутины);
+- `scripts/rclone-sync.sh` + `sync/rclone-filters.txt` — синхронизация папок Яндекс Диска в Google Drive через `rclone copy`.
 
 ## Быстрый старт
 
@@ -25,31 +27,26 @@
    npm start
    ```
 
-## Перенос и синхронизация Яндекс Диск → Google Drive
+## Радар логиста и синхронизация общего датасета (`Udirect_Data`)
 
-### 1. По сделкам amoCRM (с привязкой ссылок в заметку сделки)
 ```bash
-# Предварительный просмотр (ничего не меняет)
-npm run sync:dry -- --limit=10
+# Сформировать свежий аудит-отчёт в data/reports/udirect-radar-latest.md
+npm run audit:udirect
 
-# Пилотный перенос на 5 сделках
-npm run sync:apply -- --limit=5
+# Проверить, какие файлы изменились в 10_Sources (без загрузки)
+npm run sync:sources:dry
 
-# Полная инкрементальная синхронизация (повторные запуски копируют только новые файлы)
-npm run sync:apply
-
-# Только документы (без видео) или по конкретной воронке
-npm run sync:apply -- --docs-only --pipeline=8169506
+# Загрузить / обновить изменившиеся файлы в Google Drive (Udirect_Data)
+npm run sync:sources
 ```
 
-### 2. Полные папки Яндекс Диска через `rclone`
-1. Один раз настройте remotes `yandex` и `gdrive` командой `rclone config`.
-2. При необходимости добавьте нужные папки в `sync/rclone-filters.txt`.
-3. Запустите:
-   ```bash
-   npm run sync:rclone:dry    # проверка без копирования
-   npm run sync:rclone:apply  # реальная инкрементальная синхронизация
-   ```
+## Перенос файлов сделок Яндекс Диск → Google Drive (`Udirect_amoCRM`)
+
+```bash
+npm run sync:dry -- --limit=10     # предварительный просмотр
+npm run sync:apply -- --limit=5    # пилотный перенос на 5 сделках
+npm run sync:apply                 # полная инкрементальная синхронизация
+```
 
 ## Подключение MCP к Antigravity
 

@@ -121,6 +121,16 @@ export class GDriveCLI {
     };
   }
 
+  async updateFile(fileId, localPath) {
+    const fileName = path.basename(localPath);
+    await this.execRaw(["mutate", "update", fileId, localPath]);
+    return {
+      id: fileId,
+      name: fileName,
+      url: `https://drive.google.com/file/d/${fileId}/view`,
+    };
+  }
+
   getFolderUrl(folderId) {
     return `https://drive.google.com/drive/folders/${folderId}`;
   }

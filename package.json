@@ -11,6 +11,9 @@
     "sync:dry": "node scripts/sync-amocrm-to-gdrive.js --dry-run",
     "sync:apply": "node scripts/sync-amocrm-to-gdrive.js --apply",
     "sync:rclone:dry": "bash scripts/rclone-sync.sh --dry-run",
-    "sync:rclone:apply": "bash scripts/rclone-sync.sh --apply"
+    "sync:rclone:apply": "bash scripts/rclone-sync.sh --apply",
+    "sync:sources:dry": "node scripts/sync-sources-to-gdrive.js --dry-run",
+    "sync:sources": "node scripts/sync-sources-to-gdrive.js --apply",
+    "audit:udirect": "node scripts/audit-udirect.js"
   }
 }
