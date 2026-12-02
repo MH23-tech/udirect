@@ -28,7 +28,7 @@ function parseArgs(argv) {
     since: null, // unix seconds
     addNote: true,
     maxPages: 20,
-    concurrency: 4,
+    concurrency: 2,
   };
   for (const arg of argv) {
     if (arg === "--apply") opts.apply = true;

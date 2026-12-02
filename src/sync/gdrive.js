@@ -33,14 +33,26 @@ export class GDriveCLI {
     this.folderInflight = new Map(); // dedupe parallel ensureFolder calls
   }
 
-  async execRaw(args) {
+  async execRaw(args, { retries = 3, delayMs = 1500 } = {}) {
     const env = { ...process.env };
     if (this.account) env.AGY_ACCOUNT = this.account;
-    const { stdout } = await execFileAsync("gdrive", args, {
-      env,
-      maxBuffer: 20 * 1024 * 1024,
-    });
-    return stdout.trim();
+    let lastErr;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        const { stdout } = await execFileAsync("gdrive", args, {
+          env,
+          maxBuffer: 20 * 1024 * 1024,
+        });
+        return stdout.trim();
+      } catch (err) {
+        lastErr = err;
+        if (attempt < retries) {
+          const jitter = Math.floor(Math.random() * 500);
+          await new Promise((r) => setTimeout(r, delayMs * (attempt + 1) + jitter));
+        }
+      }
+    }
+    throw lastErr;
   }
 
   async runJson(args) {
