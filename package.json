@@ -14,6 +14,9 @@
     "sync:rclone:apply": "bash scripts/rclone-sync.sh --apply",
     "sync:sources:dry": "node scripts/sync-sources-to-gdrive.js --dry-run",
     "sync:sources": "node scripts/sync-sources-to-gdrive.js --apply",
-    "audit:udirect": "node scripts/audit-udirect.js"
+    "audit:udirect": "node scripts/audit-udirect.js",
+    "audit:wechat": "node scripts/analyze-wechat-files.js",
+    "sync:wechat:dry": "node scripts/sync-wechat-files-to-gdrive.js --dry-run",
+    "sync:wechat": "node scripts/sync-wechat-files-to-gdrive.js --apply"
   }
 }

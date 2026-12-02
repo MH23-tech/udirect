@@ -103,10 +103,11 @@ export async function syncSourcesToGDrive(opts) {
   }
 
   // Also include local generated reports if present
-  const reportPath = path.join(PROJECT_ROOT, "data", "reports", "udirect-radar-latest.md");
-  if (fs.existsSync(reportPath)) {
+  for (const reportName of ["udirect-radar-latest.md", "wechat-files-analysis.md"]) {
+    const reportPath = path.join(PROJECT_ROOT, "data", "reports", reportName);
+    if (!fs.existsSync(reportPath)) continue;
     const stat = fs.statSync(reportPath);
-    const key = "Reports/udirect-radar-latest.md";
+    const key = `Reports/${reportName}`;
     const prev = state.files[key];
     const changed =
       !prev?.gdriveFileId ||
@@ -114,7 +115,7 @@ export async function syncSourcesToGDrive(opts) {
       Math.floor(prev.mtimeMs) !== Math.floor(stat.mtimeMs);
     tasks.push({
       folder: "Reports",
-      name: "udirect-radar-latest.md",
+      name: reportName,
       key,
       fullPath: reportPath,
       size: stat.size,

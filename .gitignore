@@ -23,5 +23,6 @@ build/
 # Local sync state & reports
 .sync-state.json
 .sources-sync-state.json
+.wechat-sync-state.json
 sync-report*.json
 data/

@@ -38,6 +38,13 @@ npm run sync:sources:dry
 
 # Загрузить / обновить изменившиеся файлы в Google Drive (Udirect_Data)
 npm run sync:sources
+
+# Анализ открытых документов WeChat (дубликаты, Excel, инвойсы, СТ1, номера фур)
+npm run audit:wechat
+
+# Проверка / загрузка уникальных документов WeChat в Udirect_Data/wechat-files
+npm run sync:wechat:dry
+npm run sync:wechat
 ```
 
 ## Перенос файлов сделок Яндекс Диск → Google Drive (`Udirect_amoCRM`)
